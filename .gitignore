@@ -1,0 +1,4 @@
+# Raw recordings and local files
+*.mp4
+*.mov
+.DS_Store
