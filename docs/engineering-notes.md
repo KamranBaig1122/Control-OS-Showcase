@@ -1,24 +1,50 @@
 # Engineering notes
 
-Problems found and solved while bringing Control OS up on real hardware. This device has **no serial console, no ramoops/pstore and no display console**, so most of these had to be debugged indirectly.
+Quartzle was brought up on a consumer tablet with no available serial console or persistent kernel crash log. Early work relied on observable boot stages, framebuffer captures, USB diagnostics once the system was running, and comparison against known-good images.
 
-| Problem | Root cause | Fix |
-|---|---|---|
-| Kernel hangs early in boot | The gold linker produced a broken image for this kernel | Pinned the toolchain to GCC 4.9 + GNU ld in Docker |
-| Kernel build fails on macOS | The host filesystem is case-insensitive | Kernel source and build live in a case-sensitive Docker volume |
-| No way to see where boot fails | No serial console and no persistent logs | `/init` paints a colour marker for each stage, plus a diagnostic boot flag and SSH + `dmesg` once networking is up |
-| Boot hangs on console redirection | `console=null` leaves `/dev/console` unusable | `/init` checks the console before redirecting to it |
-| Wrong colours and tearing on screen | Panel byte order is RGBA (R0 G8 B16), and drawing straight to the visible buffer tears | Render to a RAM buffer, then flip pages with `FBIOPAN_DISPLAY` |
-| Touch stops working after suspend | IRQ enable/disable became unbalanced across suspend cycles | Kernel patch for the zt7554 driver |
-| Wi-Fi connects but never authenticates | The firmware kept a default MAC, so EAPOL frames never reached `wpa_supplicant` | Write the MAC to the WCNSS driver before the radio starts |
-| Tablet overheats | The kernel defaulted to the `performance` CPU governor | Switch to `interactive` at boot |
-| Clock resets on every boot | The RTC is read-only | Store an offset and restore the time at boot, then correct it with NTP |
-| Bluetooth pairing fails | Encryption key size was not set for BR/EDR links | Kernel patch |
-| Image too large for the partition | Every new package grows the initramfs | LZMA compression and a size check in the release script, with a plan to move to a squashfs root |
-| Risk of bricking during development | Experimental images on a consumer device | Run from recovery only, verify every flash by SHA-256 readback, and never touch firmware partitions |
+## Early bring-up through v0.4.0
 
-## Practices
+| Problem | Verified cause | Solution and result |
+| --- | --- | --- |
+| Kernel hung before userspace | The build linked with gold failed on this kernel. | Pinned GCC 4.9 and GNU BFD in Docker. The BFD-linked kernel booted on the tablet. |
+| Kernel build varied on macOS | A case-insensitive host filesystem conflated case-distinct kernel files. | Built the kernel in a case-sensitive Docker volume. |
+| Early boot failure gave no console output | The bootloader supplied a null console and the serial or persistent log paths were unavailable. | Probed the console before redirecting init and used temporary framebuffer stage markers during bring-up. |
+| Wrong colors, tearing, and landscape corruption | The display has a board-specific byte layout. An early rotation path reused stale row ranges and could reuse a page before the next refresh. | Rendered in RAM, corrected the color mapping, and made page flipping and rotation repaint safe. |
+| Touch stopped after suspend | IRQ enable and disable calls became unbalanced across suspend cycles. | Fixed the ZT7554 IRQ handling in the kernel. |
+| Wi-Fi association failed at authentication | The radio firmware kept its default address, so EAPOL frames failed to reach the expected endpoint. | Applied the board’s calibrated address before firmware startup. |
+| Tablet ran hot at idle | The kernel defaulted to the performance CPU governor. | Selected the interactive governor and restored low-power idle configuration. |
+| Clock reset after restart | The RTC was read-only. | Saved an offset and corrected time with NTP when enabled. |
+| Bluetooth pairing failed | BR/EDR encryption key-size handling needed correction in the vendor kernel. | Patched the kernel and verified Bluetooth transfer in both directions during the v0.4.0 work. |
+| The initramfs approached the boot partition limit | Service and application packages share the boot image’s finite space. | Used LZMA compression and checked the exact packed size before staging an image. |
 
-- **Every change is tested on hardware** before it counts as done. Each test image gets a build ID and a written result.
-- **Releases are reproducible:** the manifest records the exact kernel, patches and UI version that were tested.
-- **Safety first:** each write to the device is a deliberate, verified step. Nothing is flashed on assumption.
+## v0.5.0 · Android-independent main BOOT
+
+| Problem | Verified cause | Solution and result |
+| --- | --- | --- |
+| Normal power-on still selected the old system | The v0.4.0 Quartzle image was installed on RECOVERY. BOOT and the charger entry still belonged to the previous operating system. | Qualified direct Quartzle BOOT and its early charger path, then verified Stable in both partitions. Physical RECOVERY remained available for repairs. |
+| Removing Android SYSTEM would break radio startup | The earlier runtime read three Wi-Fi support files from SYSTEM. | Bundled the required support files and continued using board firmware and calibration read-only. Verified Wi-Fi with SYSTEM absent from the runtime. |
+| Retired SYSTEM space was outside Internal Storage | The existing data volume used USERDATA alone. | Combined USERDATA and reclaimed SYSTEM sectors into one ext4 Internal Storage volume. The resulting device reported about 13.9 GiB total after formatting. |
+| Charger-started boots needed independent UI and a clean transition to touch | The Samsung bootloader selects BOOT in charger mode, and the vendor kernel skips normal touch initialization in that mode. | Started a native charger view early in init and made a qualified long Power press request a fresh normal boot. The view can be shown again with a hardware key after timeout. |
+
+## v0.5.1 · Boot, display, and speaker
+
+| Problem | Verified cause | Solution and result |
+| --- | --- | --- |
+| Development colors and blocks appeared at startup | Early init and the UI launcher drew diagnostic stages to the framebuffer. | Moved diagnostics to logs and introduced an animated wordmark with a coordinated handoff at the first UI frame. The bootloader’s earlier vendor splash is outside the UI’s control. |
+| Screen lock left a visible glow | An oversized test command line truncated Samsung’s appended panel identifier. The panel-specific callbacks that control the physical backlight did not bind. | Shortened the command line and added a packaging budget check. Verified the full panel identifier and backlight off/on transitions. |
+| Some cold boots left touch disabled until lock and wake | The panel handoff could leave the already enumerated touch controller disabled. | Added a readiness check that resumes the controller when needed and returns control to the normal display path. The user verified touch after a cold recovery boot. |
+| Charger connection left a blank screen | Per-view battery polling had no transition to wake a blank display. | Added power-supply event handling with confirmation of attach and detach edges. An untouched preview returns to the previous off state. |
+| Speaker playback was unavailable after reboot | The early audio service checked ALSA but never started the vendor DSP. With the DSP offline, the onboard ALSA card never registered. | Start read-only factory firmware and native remote storage before requesting DSP startup. Wait for the bound card, then use the established mixer route and buffered PCM playback. Two consecutive candidate recovery boots passed, including a manual listening test. Both production partitions also passed playback, gain, and mute checks. |
+| The first speaker test sounded distorted | The exact cause within the early playback path remains uncertain. | Switched to buffered memory-mapped PCM, checked stream completion, and retested audibly. The listener confirmed clear playback after that change. |
+
+## v0.5.1 · Battery state and power evidence
+
+| Problem | Verified cause | Solution and result |
+| --- | --- | --- |
+| Initial charger state briefly looked like discharge | USB presence, cable classification, and charge status become valid at different points in the kernel startup sequence. | Wait for coherent readings and show a neutral state while detection settles. Debounce attach and detach changes. |
+| The interface needed to distinguish plugging in, actively charging, and finishing a charge | A single charging flag or 100% reading could not represent cable presence, top-off, and confirmed termination. | Use a shared power snapshot and report connection separately from charging. Feed the same interpretation to the status bar, Settings, previews, and the powered-off view. |
+| Battery current changed sign with the charger still connected | The MacBook data connection was classified as USB SDP. The SM5703 reported a 500 mA input limit and a 500 mA fast-charge setting throughout the load test. As load increased, the battery supplied the difference. | Verified signed current against the gauge and kept the factory current limits. Under the same two-worker CPU load, the battery supplied around 527 mA with the display awake and accepted around 207 mA after the display blanked. These are battery-side readings. |
+| Full charge and recharge needed verification | A reported 100% can precede top-off or termination. The vendor battery driver controls final termination and uses cell voltage to decide when to recharge. | Observed termination with USB still present, followed by automatic recharge when the cell fell below the configured 4.310 V threshold. Quartzle exposes the state and leaves the original safety protections in place. |
+| Production needed a reliable two-partition rollout | An unverified BOOT write could remove the working normal-boot path. | Validated a single Stable payload against both capacity limits. Wrote and boot-tested RECOVERY before replacing BOOT, then verified both readbacks and a normal restart. Prior compatible images were retained for rollback. |
+
+The Qualcomm PM8916 is the system PMIC. The Silicon Mitus SM5703 provides charger and fuel-gauge functions. The shared telemetry uses positive current for net flow into the battery and negative current for flow out. A brief, near-zero battery reading while connected describes low net battery current during that measurement. Dedicated bypass, sustained battery-independent operation, wall-adapter behavior, and extended standby remain unverified.

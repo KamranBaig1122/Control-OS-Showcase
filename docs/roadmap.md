@@ -1,39 +1,30 @@
 # Roadmap
 
-## Done
-- Custom kernel with hardware patches, a Buildroot userspace, `/init` and a supervisor
-- LVGL UI: status bar, home grid, settings, lock screen, file manager, rotation
-- Wi-Fi with multiple saved networks, Bluetooth, USB networking, SSH, NTP
-- Versioned releases (0.2 → 0.4) with SHA-256-verified installs
+## Completed milestones
 
-## Next: run without Android
+- Boot a custom device-specific kernel with Buildroot, early init, a native supervisor, and an LVGL interface on the Samsung Galaxy Tab E.
+- Add Wi-Fi with saved networks, Bluetooth and OBEX, key-only USB SSH, NTP, persistent settings, PIN lock, brightness, rotation, and a local file manager.
+- Move from recovery-only development to normal BOOT. Remove the Android userspace dependency, bundle radio support files, and reclaim the former SYSTEM area as part of Internal Storage.
+- Install and verify Stable on both BOOT and RECOVERY. Retain physical RECOVERY, Samsung Download mode, and previously verified images for operator-driven rollback.
+- Add native powered-off charging, then refine charger detection, display wake on connect and disconnect, and battery and external-power indications.
+- Bring up the onboard speaker with automatic Qualcomm DSP initialization, ALSA playback, and volume and mute controls.
+- Keep one battery and charger state interpretation across native views. Verify the factory charge termination and voltage-based recharge behavior with the tested USB connection.
 
-The goal is to remove Android from the device while making it **more** robust, not less.
+## Current stable release
 
-1. **Own the firmware:** keep the Wi-Fi and Bluetooth configuration files in a location owned by the OS, so nothing depends on the old system partition.
-2. **A/B root filesystem:** move most of the system into two squashfs slots. The boot image shrinks to a tiny loader (BusyBox, mount, fallback shell, SSH).
-3. **Crash handling:**
-   - reboot on kernel panic,
-   - a hardware watchdog fed by the supervisor,
-   - a boot counter that falls back to the other slot after 3 failed boots.
-4. **Rescue system:** a minimal, rarely changed image on the recovery partition, with networking, SSH and one-tap reinstall.
-5. **Charger mode:** a charging screen when the device is powered on by the charger.
-6. **Updater:** download, verify (SHA-256, later signatures), write to the inactive slot, reboot, and mark the slot good after a health check.
-7. **Long-run tests:** 24 h on battery, suspend/resume cycles, heat, and Wi-Fi reconnects.
+**v0.5.1 Stable · December 3, 2026.** The same image was read back and boot-tested on BOOT and RECOVERY. The operator selects RECOVERY using the device keys. The supervisor restarts the UI, and the image configures a normal reboot on kernel panic. Versioning, supported features, and release evidence are summarized in the [release history](../CHANGELOG.md).
 
-### Recovery ladder
+## Pending improvements
 
-| Failure | Recovery |
-|---|---|
-| UI crashes | The supervisor restarts it |
-| Kernel panic or hang | Panic timeout + watchdog reboot |
-| New root filesystem slot fails | The boot counter falls back to the previous slot |
-| Main image broken | Boot into the rescue system and reinstall |
-| Rescue broken too | Bootloader download mode, then reflash from a computer |
+| Area | Current boundary and next test |
+| --- | --- |
+| Extended hardware reliability | Qualify long battery standby, repeated suspend and resume, reconnect, and thermal behavior across representative use. |
+| Charger coverage | Exercise cold insertion, unplug and long-press boot on dedicated adapters. Current evidence covers the tested USB SDP input. Dedicated bypass and sustained battery-independent operation remain unverified. |
+| Development fallback and watchdog handling | Keep Stable in BOOT while testing Development in RECOVERY. Qualify the Development guard for UI failure and missing heartbeat, then test controlled kernel faults and hard-lockup recovery. |
+| Dedicated rescue image | RECOVERY can manually restore main BOOT with the existing Stable environment. A smaller, independently maintained rescue image and one-step reinstall are still proposals. |
 
-## Then: connect to the server
-- Device identity and enrolment
-- A secure channel (TLS or WireGuard)
-- Remote status and commands
-- Server-driven OTA updates through the updater
-- Server tiles on the home screen
+## Future development
+
+- Design an A/B root filesystem with verified slot health and automatic rollback. The BOOT and RECOVERY installations provide distinct boot paths for the same initramfs release.
+- Design signed OTA updates after failure recovery and rollback have been qualified.
+- Define device identity and enrollment, secure server communication, and remote status and commands for self-hosted infrastructure. Local USB SSH is available today.

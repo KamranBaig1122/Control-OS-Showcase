@@ -1,140 +1,83 @@
-<div align="center">
+# Quartzle Control OS
 
-# Control OS
+**v0.5.1 Stable · December 3, 2026**
 
-**A custom embedded Linux operating system built from the kernel up for a dedicated control tablet. No Android framework involved.**
+Quartzle Control OS is a native embedded Linux system for the Samsung Galaxy Tab E. The project repurposes consumer hardware as a dedicated control tablet for self-hosted infrastructure and uses that target to explore kernel bring-up, hardware integration, and dependable deployment. The current release provides a local tablet interface and maintenance tools. Server enrollment and remote control are future work.
 
-![Status](https://img.shields.io/badge/status-release%200.4.0%20on%20hardware-2EA043?style=flat-square)
-![Kernel](https://img.shields.io/badge/kernel-Linux%203.10%20(patched)-FCC624?style=flat-square&logo=linux&logoColor=black)
-![Userspace](https://img.shields.io/badge/userspace-Buildroot%20·%20musl%20·%20BusyBox-1F6FEB?style=flat-square)
-![UI](https://img.shields.io/badge/UI-LVGL%209.3-8957E5?style=flat-square)
-![Source](https://img.shields.io/badge/source-private-6E7681?style=flat-square)
+The implementation source code remains private. This public showcase documents the architecture, engineering decisions, and hardware evidence.
 
-</div>
+## Target hardware
 
-> This repository is a **project showcase**. The source code is private. Here you will find the architecture, the engineering decisions, the problems solved on real hardware, and the roadmap.
-
----
-
-## Overview
-
-Control OS turns a consumer Android tablet (**Samsung Galaxy Tab E, SM-T560NU**) into a single-purpose appliance for managing self-hosted infrastructure. I replaced the Android stack with a small, auditable system:
-
-- my own **kernel build** with hardware patches,
-- a **Buildroot** userspace (musl + BusyBox),
-- a custom **init and process supervisor**,
-- a native **LVGL user interface** that draws straight to the framebuffer.
-
-It boots to a usable UI in about **5 seconds** and runs entirely from the device's recovery partition, which keeps the stock system available as a safety net during development.
+| Component | Configuration |
+| --- | --- |
+| Tablet | Samsung Galaxy Tab E SM-T560NU |
+| SoC | Qualcomm APQ8016, MSM8916 family |
+| Memory and storage | 1.5 GB RAM, 16 GB eMMC |
+| Display and input | 800 × 1280 LCD, Qualcomm MDSS, Zinitix ZT7554 touch, physical keys |
+| Radio and audio | Qualcomm WCNSS Wi-Fi and Bluetooth, onboard speaker via the 8x16 WCD audio path |
+| Power | Qualcomm PM8916 system PMIC, Silicon Mitus SM5703 charger and fuel gauge |
 
 ## Screenshots
 
-<p align="center">
-  <img src="media/gallery.png" alt="Control OS screens: lock screen, home, settings, display settings, Wi-Fi, Bluetooth and files" width="100%"/>
-</p>
+![Earlier Quartzle framebuffer captures showing the lock screen, Home, Settings, connectivity, and Files](media/gallery.png)
 
-<p align="center"><sub>Captured directly from the device framebuffer at the panel's native 800 × 1280. Network names and addresses are blurred.</sub></p>
+These earlier framebuffer captures show the native UI layout. See the [screenshot index](media/README.md) for individual screens and details that changed in later releases.
 
-<details>
-<summary><b>Full-size screens</b></summary>
-<br/>
+## What runs today
 
-| Lock screen | Home | Settings |
-|:---:|:---:|:---:|
-| <img src="media/screenshots/01-lock.png" width="260"/> | <img src="media/screenshots/02-home.png" width="260"/> | <img src="media/screenshots/03-settings.png" width="260"/> |
-| **Display settings** | **Wi-Fi** | **Bluetooth** |
-| <img src="media/screenshots/04-settings-display.png" width="260"/> | <img src="media/screenshots/05-wifi.png" width="260"/> | <img src="media/screenshots/06-bluetooth.png" width="260"/> |
-| **Files** | | |
-| <img src="media/screenshots/07-files.png" width="260"/> | | |
-
-</details>
-
-## Highlights
-
-| Area | What's built |
-|---|---|
-| **Kernel** | Linux 3.10 for the Qualcomm MSM8916/APQ8016, built with a pinned GCC 4.9 toolchain in Docker, with custom patches for touch IRQ handling, touch-key LEDs and Bluetooth encryption |
-| **Boot** | Custom boot-image tooling (pack and inspect), an LZMA initramfs, and an `/init` that never exits and paints coloured stage markers for debugging on a device with no serial console |
-| **Supervisor** | A native C supervisor that launches and restarts the UI with exponential back-off |
-| **UI** | LVGL 9.3 on the raw framebuffer with page flipping (no tearing), rotation, a status bar, a home tile grid, settings, a lock screen with PIN, and a file manager |
-| **Connectivity** | Wi-Fi (Qualcomm WCNSS/Pronto + wpa_supplicant) with multiple saved networks and auto-reconnect, Bluetooth pairing/OBEX, and a USB Ethernet gadget for wired admin |
-| **System services** | NTP time sync, RTC offset restore, persisted settings with file locking, key-only SSH, and power and CPU-governor tuning for heat and battery |
-| **Releases** | Versioned release manifests tied to the exact tested images, and every flash verified by SHA-256 readback |
+- **Native system.** A device-specific Linux kernel and a Buildroot initramfs run directly on the tablet. Android userspace has been removed. Quartzle retains the board firmware and calibration data that Linux needs.
+- **Boot and display.** A black Quartzle wordmark animation hands off to the native LVGL interface. Production startup records diagnostics in kernel logs. The interface supports page flipping, rotation, brightness, idle lock, PIN entry, and physical backlight blanking.
+- **Charging and battery.** A native powered-off charging display starts before normal services and waits for reliable charger state. During normal use, connection and disconnection can wake a blank display briefly. Shared battery state drives the status bar, Settings, and charging views, with signed current, voltage, temperature, and health in battery details.
+- **Audio.** The Qualcomm DSP initializes automatically after restart. ALSA exposes the onboard playback route. Settings includes a bundled speaker test, volume, and mute.
+- **Connectivity and storage.** Wi-Fi with saved networks, Bluetooth pairing and OBEX transfer, key-only USB SSH, NTP, and a native file manager. One ext4 Internal Storage volume uses USERDATA and the space reclaimed from the former Android SYSTEM partition.
 
 ## Architecture
 
 ```mermaid
 flowchart TB
-    subgraph HW["Hardware · Samsung SM-T560NU (APQ8016, 1.5 GB RAM)"]
-        FB[MDSS framebuffer]
-        TS[zt7554 touch]
-        WL[WCNSS Wi-Fi / BT]
-        USB[USB gadget]
-    end
-
-    subgraph K["Linux 3.10 kernel (custom build + patches)"]
-        DRV[Display · Input · Wi-Fi · BT · USB ECM drivers]
-    end
-
-    subgraph U["Buildroot userspace (musl · BusyBox)"]
-        INIT["/init (stage markers, never exits)"]
-        SV[Supervisor]
-        SVC["init.d services<br/>Wi-Fi · BT · NTP · SSH · storage · USB net"]
-        UI["Control OS UI (C + LVGL 9.3)"]
-    end
-
-    HW --> K --> INIT
-    INIT --> SVC
-    INIT --> SV --> UI
-    UI -->|settings / Wi-Fi / BT helpers| SVC
+    B["Samsung bootloader"] --> P["BOOT or manually selected RECOVERY"]
+    P --> K["Linux kernel and board device tree"]
+    K --> I["Buildroot initramfs and early init"]
+    I -->|"Powered-off charging"| C["Native charging view"]
+    I -->|"Normal startup"| S["Boot animation and BusyBox services"]
+    S --> U["Native supervisor and LVGL UI"]
+    K -->|"Power supply state and events"| C
+    K -->|"Display, input and power interfaces"| U
+    S --> A["Audio DSP, ALSA, Wi-Fi and maintenance"]
 ```
 
-More detail in [docs/architecture.md](docs/architecture.md).
+The same production image was verified on **BOOT and RECOVERY**. BOOT handles normal startup and the Samsung powered-off charging entry. The operator selects RECOVERY with hardware keys to restore a failed main installation. Samsung Download mode is the lower-level recovery path. See the [architecture and deployment model](docs/architecture.md).
 
-## Engineering challenges
+## Engineering highlights
 
-Bringing up a custom OS on a locked-down consumer device meant solving problems with almost no debugging tools: no serial console, no ramoops, and no display console. A few of them:
+- **Main BOOT without Android.** Bundling the missing Wi-Fi support files and retaining read-only factory radio inputs removed the runtime dependency on Android SYSTEM. The reclaimed sectors extended Internal Storage.
+- **A screen that really turns off.** A long test command line truncated the panel identifier appended by the bootloader. The shortened command line restored panel-specific backlight handling. A separate cold-boot fix resumes touch after the display handoff.
+- **Speaker after a restart.** Earlier images checked for ALSA while the Qualcomm DSP remained offline. Background DSP startup now prepares the factory firmware and remote storage, then waits for the sound card before playback.
+- **Charging under load.** Testing identified the MacBook connection as a standard USB downstream port with a 500 mA input limit. Signed current showed the battery supplying part of the load when the tablet needed more power. Tests also observed hardware-managed termination and voltage-based recharge. Dedicated bypass, dedicated wall-charger behavior, and extended standby remain unverified.
 
-- **Debugging blind:** `/init` paints full-screen colour markers at each boot stage, so a failed boot shows exactly where it stopped.
-- **Kernel hang at boot:** traced to the gold linker. Switching to GNU ld in a reproducible Docker toolchain fixed it.
-- **Wi-Fi EAPOL frames dropped:** the firmware kept a default MAC. The fix was writing the MAC to the WCNSS driver *before* the radio starts.
-- **Display corruption and tearing:** the panel is RGBA with a non-standard byte order. The UI renders to a RAM buffer and pans the framebuffer with page flipping.
-- **Touch dying after suspend:** an unbalanced IRQ in the touch driver, fixed with a kernel patch.
-- **Overheating:** the kernel's default `performance` governor was replaced with `interactive` at boot.
-
-The full list is in [docs/engineering-notes.md](docs/engineering-notes.md).
+More detail, including the earlier kernel and display bring-up, is in [engineering notes](docs/engineering-notes.md).
 
 ## Development timeline
 
-| Milestone | Result |
-|---|---|
-| Architecture and framebuffer probe | Native code drawing on the tablet's display |
-| Own kernel boots | Custom kernel + initramfs boot on hardware |
-| Touch fixed | Kernel patch for the touch controller |
-| Wi-Fi | Network picker, multiple saved networks, auto-reconnect |
-| UI moves to LVGL | Anti-aliased fonts, widgets, no flicker |
-| Status bar, clock, NTP | Time sync and battery state on every screen |
-| Settings, lock screen, power | PIN lock, idle lock, brightness, power button |
-| Bluetooth, file manager, rotation | Release **0.4.0**, running on hardware today |
+| Release | Milestone |
+| --- | --- |
+| November 2026, v0.2–v0.3 | Custom kernel and touch on real hardware, followed by Wi-Fi configuration and reconnect |
+| November 13, 2026, v0.4.0 | Recovery-based development, native UI, lock screen, rotation, file manager, and Bluetooth transfers |
+| December 2, 2026, v0.5.0 Stable | Direct BOOT, working RECOVERY, Android-independent radio startup, off-mode charging, and expanded Internal Storage |
+| December 3, 2026, v0.5.1 Stable | Animated startup, corrected charging states, charger-triggered display wake, automatic audio initialization, and shared battery telemetry |
+
+See the [public release history](CHANGELOG.md).
+
+## Hardware validation
+
+The v0.5.1 production image passed structural and capacity checks. RECOVERY was written and verified before BOOT. Both slots matched the expected SHA-256 on readback, booted successfully, and reached the native interface. Checks covered touchscreen initialization, Wi-Fi association, battery telemetry, and speaker playback, gain, and mute. A normal restart selected BOOT and reached the Wi-Fi gateway. Injected Power events verified panel and backlight blanking and wake. The onboard speaker was also heard during manual restart testing of the audio candidate.
 
 ## Roadmap
 
-The next phase removes Android from the device entirely without making it fragile. See [docs/roadmap.md](docs/roadmap.md).
+Next work focuses on extended standby and charger coverage, controlled failure tests for the Development recovery guard, and a maintainable recovery and update design. A/B root filesystems, automatic slot rollback, signed OTA, device enrollment, and secure server integration are pending. See the [roadmap](docs/roadmap.md).
 
-- [x] Custom kernel, init, supervisor and UI on real hardware
-- [x] Wi-Fi, Bluetooth, SSH, NTP, settings, lock screen
-- [ ] A/B squashfs root filesystem with a tiny loader initramfs
-- [ ] Kernel panic reboot, hardware watchdog and boot counter with slot fallback
-- [ ] Standalone rescue system on the recovery partition
-- [ ] Signed OTA updates
-- [ ] Secure server connection (device enrolment, TLS/WireGuard, remote status and commands)
+## Technology stack
 
-## Tech stack
+C · Shell · Python · Linux 3.10 · GCC 4.9 and GNU BFD · Docker · Buildroot · musl · BusyBox · LVGL 9.3 · ALSA/TinyALSA · wpa_supplicant · BlueZ · Dropbear · Heimdall
 
-`C` · `Shell` · `Python` · `Linux kernel` · `Buildroot` · `BusyBox` · `musl` · `LVGL` · `wpa_supplicant` · `BlueZ` · `Docker` · `Heimdall`
-
----
-
-<div align="center">
-<sub>Built by <a href="https://github.com/KamranBaig1122">Kamran Baig</a>. Source available on request for interviews and collaborations.</sub>
-</div>
+Built by [Kamran Baig](https://github.com/KamranBaig1122). Implementation source is private. Inquiries about interviews and collaboration are welcome.
