@@ -8,17 +8,20 @@
 - Install and verify Stable on both BOOT and RECOVERY. Retain physical RECOVERY, Samsung Download mode, and previously verified images for operator-driven rollback.
 - Add native powered-off charging, then refine charger detection, display wake on connect and disconnect, and battery and external-power indications.
 - Bring up the onboard speaker with automatic Qualcomm DSP initialization, ALSA playback, and volume and mute controls.
+- Bring up the onboard microphone through ALSA. Add a native Voice Recorder with pause, resume, and persistent WAV saving, plus seekable playback from File Manager and Voice Recorder.
+- Verify automatic audio readiness on both Stable boot paths, recording persistence across them, and microphone clarity and playback through owner listening tests.
 - Keep one battery and charger state interpretation across native views. Verify the factory charge termination and voltage-based recharge behavior with the tested USB connection.
 
 ## Current stable release
 
-**v0.5.1 Stable · December 3, 2026.** The same image was read back and boot-tested on BOOT and RECOVERY. The operator selects RECOVERY using the device keys. The supervisor restarts the UI, and the image configures a normal reboot on kernel panic. Versioning, supported features, and release evidence are summarized in the [release history](../CHANGELOG.md).
+**v0.5.2 Stable · December 4, 2026.** The same production image was read back and boot-tested on BOOT and RECOVERY. The operator selects RECOVERY using the device keys. The supervisor restarts the UI, and the image configures a normal reboot on kernel panic. The [release history](../CHANGELOG.md) and [engineering notes](engineering-notes.md) summarize the release and its hardware evidence.
 
 ## Pending improvements
 
 | Area | Current boundary and next test |
 | --- | --- |
 | Extended hardware reliability | Qualify long battery standby, repeated suspend and resume, reconnect, and thermal behavior across representative use. |
+| Recorder reliability | Test sustained recording with nearly full storage and qualify recovery of partial drafts after sudden power loss. The current player supports the recorder's PCM WAV format. |
 | Charger coverage | Exercise cold insertion, unplug and long-press boot on dedicated adapters. Current evidence covers the tested USB SDP input. Dedicated bypass and sustained battery-independent operation remain unverified. |
 | Development fallback and watchdog handling | Keep Stable in BOOT while testing Development in RECOVERY. Qualify the Development guard for UI failure and missing heartbeat, then test controlled kernel faults and hard-lockup recovery. |
 | Dedicated rescue image | RECOVERY can manually restore main BOOT with the existing Stable environment. A smaller, independently maintained rescue image and one-step reinstall are still proposals. |

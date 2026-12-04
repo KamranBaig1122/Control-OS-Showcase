@@ -2,7 +2,7 @@
 
 These screenshots were captured directly from the Samsung Galaxy Tab E's
 800 × 1280 framebuffer during earlier hardware development. They show the
-interface layout. The [v0.5.1 Stable overview](../README.md) and
+interface layout. The [v0.5.2 Stable overview](../README.md) and
 [release history](../CHANGELOG.md) describe the current implementation.
 
 | Screen | Capture |
@@ -16,6 +16,7 @@ interface layout. The [v0.5.1 Stable overview](../README.md) and
 | File manager | [Files](screenshots/07-files.png) |
 
 The existing captures include redactions in the connectivity views. Some
-screens show earlier labels, battery details, and storage figures. Stable's
-version panel, speaker test, expanded battery details, charger view, and
-boot animation are covered in the written documentation.
+screens show earlier labels, battery details, and storage figures. They
+predate the Voice Recorder Home tile, the Voice Recordings folder, and the
+native WAV player. The written documentation covers those features, the
+speaker test, charger view, and boot animation.
