@@ -1,5 +1,13 @@
 # Public release history
 
+## v0.5.2 Stable · December 4, 2026
+
+- Enabled the onboard Qualcomm 8x16 WCD microphone through native ALSA capture. The background DSP service prepares both audio directions after boot, and the recorder activates the microphone when needed.
+- Added Voice Recorder to Home, with a level meter, pause and resume, and save or discard controls. Saves 48 kHz mono 16-bit PCM WAV files in the persistent Voice Recordings folder.
+- Added a native player from Voice Recorder and File Manager with pause, seek, volume, and mute. The recorder, player, and speaker test coordinate access to the audio device.
+- Corrected a vendor capture timing issue with memory-mapped reads and verified a two-minute recording, seeking, storage persistence, and audio resource cleanup. The owner approved recording clarity and playback in a manual listening test.
+- Deployed a single 13,428,752-byte Stable image to BOOT and RECOVERY. Both SHA-256 readbacks and boot tests passed. A saved WAV played from both boot paths with the same checksum.
+
 ## v0.5.1 Stable · December 3, 2026
 
 - Replaced development color markers with an animated native boot screen and a coordinated first-frame handoff. Fixed physical backlight blanking and cold-boot touchscreen resume.

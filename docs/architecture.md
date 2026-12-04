@@ -1,6 +1,6 @@
 # Architecture
 
-Quartzle Control OS v0.5.1 Stable runs on the Samsung Galaxy Tab E SM-T560NU. This document describes its shipped architecture and the boundaries of its recovery and power handling.
+Quartzle Control OS v0.5.2 Stable runs on the Samsung Galaxy Tab E SM-T560NU. This document describes its native system, audio path, and recovery and power handling.
 
 ## Hardware and system layers
 
@@ -9,7 +9,7 @@ Quartzle Control OS v0.5.1 Stable runs on the Samsung Galaxy Tab E SM-T560NU. Th
 | Board | Qualcomm APQ8016 (MSM8916 family), 1.5 GB RAM, 16 GB eMMC |
 | Display and input | 800 × 1280 NT51017 LCD through Qualcomm MDSS, Zinitix ZT7554 touchscreen, hardware keys and accelerometer |
 | Radio | Qualcomm WCNSS and Pronto for Wi-Fi and Bluetooth |
-| Audio and power | Qualcomm PM8916 system PMIC and 8x16 WCD audio path, Silicon Mitus SM5703 charger and fuel gauge |
+| Audio and power | Qualcomm PM8916 system PMIC, 8x16 WCD codec and audio DSP for onboard microphone and speaker, Silicon Mitus SM5703 charger and fuel gauge |
 | Kernel | Device-specific Linux 3.10.108, built with pinned GCC 4.9 and GNU BFD in Docker |
 | Userspace | LZMA-compressed Buildroot initramfs, musl, BusyBox, native C supervisor and C/LVGL 9.3 interface |
 
@@ -38,7 +38,11 @@ flowchart TB
         U["Native LVGL interface"]
         T["Shared battery and charger state"]
         C["Powered-off charger view"]
-        R["Background radio and audio bring-up"]
+        R["Background Wi-Fi and Bluetooth"]
+        AInit["Background DSP and ALSA readiness"]
+        Voice["Voice Recorder and WAV player"]
+        PCM["Native TinyALSA audio worker"]
+        WAV["Voice Recordings on persistent ext4"]
         M["Storage, USB Ethernet, SSH and time"]
     end
     K --> I
@@ -47,12 +51,18 @@ flowchart TB
     I -->|"Charger mode"| C
     S --> V --> U
     S --> R
+    S --> AInit
     S --> M
     B -->|"Display handoff"| U
     K -->|"Power supply state and events"| T
     T --> U
     T --> C
     U -->|"Framebuffer and evdev"| K
+    AInit -->|"Prepare onboard audio"| K
+    U --> Voice
+    Voice <-->|"Commands and status"| PCM
+    PCM <-->|"ALSA capture and playback"| K
+    PCM <-->|"Read and save WAV"| WAV
 ```
 
 ## Initialization and boot sequence
@@ -69,6 +79,7 @@ sequenceDiagram
     participant S as BusyBox services
     participant V as UI supervisor
     participant D as Native display
+    participant A as Background audio service
     BL->>K: Load selected BOOT or RECOVERY image
     K->>I: Start initramfs and pass boot mode
     I->>I: Mount kernel interfaces and populate device nodes
@@ -79,9 +90,12 @@ sequenceDiagram
         I->>D: Start the Quartzle splash
         I->>S: Hand over normal startup
         S->>S: Initialize hardware, storage and maintenance services
-        S->>S: Start Wi-Fi and audio bring-up in background
+        S->>S: Start Wi-Fi in background
+        S-)A: Start signed factory DSP firmware and wait for ALSA
         S->>V: Start the native supervisor
         V->>D: Launch LVGL interface and take over at first frame
+        A->>A: Verify capture PCM and speaker readiness
+        Note over A: The microphone stays off until the user starts recording
     end
 ```
 
@@ -92,16 +106,23 @@ sequenceDiagram
 | Supervisor | Starts the UI and retries with backoff after an application failure. BusyBox init respawns the supervisor. |
 | Settings, storage, and time | Preserve settings and remembered networks, assemble the ext4 Internal Storage volume, and restore clock offset before optional NTP synchronization. Internal Storage spans USERDATA and reclaimed SYSTEM space. |
 | Radio | Wi-Fi uses bundled support files and retained read-only board firmware and calibration, with wpa_supplicant and DHCP. BlueZ handles Bluetooth and OBEX. |
+| Audio | Starts the factory DSP and checks both onboard ALSA directions. An on-demand worker handles recording and playback while sharing access with the speaker test. |
 | Maintenance | USB Ethernet and key-only Dropbear SSH support local diagnostics and verified installation. |
 | Hardware | Sets the CPU governor, initializes input and display devices, and records hardware inventory. |
 
-Stable and Development keep separate settings and file paths. The packaged initramfs is the root filesystem for each bootable image.
+Stable and Development keep separate settings and general file paths. The persistent Voice Recordings directory is shared between roles. The packaged initramfs is the root filesystem for each bootable image.
 
 ## Display, input, and audio
 
 The native UI renders into RAM and uses framebuffer page flipping. It reads touch and keys through evdev, supports rotation and PIN lock, and blanks the physical backlight when the display sleeps. A cold-boot check resumes touch when the Samsung display handoff leaves it disabled. The boot image reserves room for the complete panel identifier appended by Samsung.
 
-A background audio service exposes the signed factory DSP firmware to the vendor loader and starts a native remote-storage service. Factory storage is opened read-only, with writes held in volatile memory. After the DSP and codec bind, the ALSA card becomes available. TinyALSA uses the board’s MI2S speaker route and buffered PCM playback. The bundled sample is accessible from Sound settings, with speaker volume and mute controls.
+### Onboard microphone and playback
+
+A background audio service exposes the signed factory DSP firmware to the vendor loader and starts a native remote-storage service. Factory storage is opened read-only, with writes held in volatile memory. After the DSP and codec bind, ALSA exposes microphone capture and speaker playback. The analog handset microphone is biased by the Qualcomm 8x16 WCD codec. Its ADC output reaches the DSP over the tertiary MI2S transmit route and is exposed as an ALSA PCM capture endpoint. The speaker uses the board’s MI2S playback route.
+
+The LVGL interface sends commands to a small native worker over a local socket. The worker uses TinyALSA and buffered memory-mapped PCM for capture and output, so audio work stays outside the UI thread. The microphone input powers down on pause or stop. A shared lock coordinates recording, playback, and the bundled speaker test. Completion or navigation away from playback releases the speaker path.
+
+Recordings use 48 kHz mono 16-bit PCM WAV. Stop finalizes the draft. Save publishes it to Voice Recordings on ext4. Voice Recorder and File Manager open the same files with the native player. Recordings survive normal BOOT and RECOVERY. A sudden loss of power can leave a hidden partial draft.
 
 ## Charger and battery state
 
@@ -111,6 +132,6 @@ Powered-off charging runs directly from the initramfs. The screen stays neutral 
 
 ## Deployment and recovery
 
-BOOT and RECOVERY both contain the verified v0.5.1 Stable image. The release process checks the boot-image layout, device-tree payload, command-line budget, and partition capacities. RECOVERY is written, read back, and boot-tested before BOOT is replaced. Both image prefixes are checked against the expected SHA-256.
+BOOT and RECOVERY both contain the verified v0.5.2 Stable image. The 13,428,752-byte image fits BOOT at 13,631,488 bytes and RECOVERY at 15,728,640 bytes. The release process checks the boot-image layout, device-tree payload, command-line budget, and partition capacities. RECOVERY is written, read back, and boot-tested before BOOT is replaced. Both image prefixes are checked against the expected SHA-256.
 
 If BOOT fails, the operator can start RECOVERY physically and restore the affected partition from a verified copy. Samsung Download mode and Heimdall are available when neither image boots. The supervisor provides application restart, and the boot image configures a normal restart on kernel panic. Automatic slot selection, a dedicated minimal rescue image, and fully qualified recovery from hard lockups remain future work.
