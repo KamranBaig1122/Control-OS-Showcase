@@ -1,6 +1,6 @@
 # Engineering notes
 
-Quartzle was brought up on a consumer tablet with no available serial console or persistent kernel crash log. Early work relied on observable boot stages, framebuffer captures, USB diagnostics once the system was running, and comparison against known-good images.
+Control OS was brought up on a consumer tablet with no available serial console or persistent kernel crash log. Early work relied on observable boot stages, framebuffer captures, USB diagnostics once the system was running, and comparison against known-good images.
 
 ## Early bring-up through v0.4.0
 
@@ -21,7 +21,7 @@ Quartzle was brought up on a consumer tablet with no available serial console or
 
 | Problem | Verified cause | Solution and result |
 | --- | --- | --- |
-| Normal power-on still selected the old system | The v0.4.0 Quartzle image was installed on RECOVERY. BOOT and the charger entry still belonged to the previous operating system. | Qualified direct Quartzle BOOT and its early charger path, then verified Stable in both partitions. Physical RECOVERY remained available for repairs. |
+| Normal power-on still selected the old system | The v0.4.0 Control OS image was installed on RECOVERY. BOOT and the charger entry still belonged to the previous operating system. | Qualified direct Control OS BOOT and its early charger path, then verified Stable in both partitions. Physical RECOVERY remained available for repairs. |
 | Removing Android SYSTEM would break radio startup | The earlier runtime read three Wi-Fi support files from SYSTEM. | Bundled the required support files and continued using board firmware and calibration read-only. Verified Wi-Fi with SYSTEM absent from the runtime. |
 | Retired SYSTEM space was outside Internal Storage | The existing data volume used USERDATA alone. | Combined USERDATA and reclaimed SYSTEM sectors into one ext4 Internal Storage volume. The resulting device reported about 13.9 GiB total after formatting. |
 | Charger-started boots needed independent UI and a clean transition to touch | The Samsung bootloader selects BOOT in charger mode, and the vendor kernel skips normal touch initialization in that mode. | Started a native charger view early in init and made a qualified long Power press request a fresh normal boot. The view can be shown again with a hardware key after timeout. |
@@ -44,7 +44,7 @@ Quartzle was brought up on a consumer tablet with no available serial console or
 | Initial charger state briefly looked like discharge | USB presence, cable classification, and charge status become valid at different points in the kernel startup sequence. | Wait for coherent readings and show a neutral state while detection settles. Debounce attach and detach changes. |
 | The interface needed to distinguish plugging in, actively charging, and finishing a charge | A single charging flag or 100% reading could not represent cable presence, top-off, and confirmed termination. | Use a shared power snapshot and report connection separately from charging. Feed the same interpretation to the status bar, Settings, previews, and the powered-off view. |
 | Battery current changed sign with the charger still connected | The MacBook data connection was classified as USB SDP. The SM5703 reported a 500 mA input limit and a 500 mA fast-charge setting throughout the load test. As load increased, the battery supplied the difference. | Verified signed current against the gauge and kept the factory current limits. Under the same two-worker CPU load, the battery supplied around 527 mA with the display awake and accepted around 207 mA after the display blanked. These are battery-side readings. |
-| Full charge and recharge needed verification | A reported 100% can precede top-off or termination. The vendor battery driver controls final termination and uses cell voltage to decide when to recharge. | Observed termination with USB still present, followed by automatic recharge when the cell fell below the configured 4.310 V threshold. Quartzle exposes the state and leaves the original safety protections in place. |
+| Full charge and recharge needed verification | A reported 100% can precede top-off or termination. The vendor battery driver controls final termination and uses cell voltage to decide when to recharge. | Observed termination with USB still present, followed by automatic recharge when the cell fell below the configured 4.310 V threshold. Control OS exposes the state and leaves the original safety protections in place. |
 | Production needed a reliable two-partition rollout | An unverified BOOT write could remove the working normal-boot path. | Validated a single Stable payload against both capacity limits. Wrote and boot-tested RECOVERY before replacing BOOT, then verified both readbacks and a normal restart. Prior compatible images were retained for rollback. |
 
 The Qualcomm PM8916 is the system PMIC. The Silicon Mitus SM5703 provides charger and fuel-gauge functions. The shared telemetry uses positive current for net flow into the battery and negative current for flow out. A brief, near-zero battery reading while connected describes low net battery current during that measurement. Dedicated bypass, sustained battery-independent operation, wall-adapter behavior, and extended standby remain unverified.
@@ -61,3 +61,33 @@ The Qualcomm PM8916 is the system PMIC. The Silicon Mitus SM5703 provides charge
 On the approved recovery candidate, the recorder saved **120.020 seconds** in **121.49 seconds** of elapsed time, including a one-second pause. The recorder worker used **628 KiB RSS** and **6.541 CPU-seconds**, about **5.4% of one core** over that run. The player worker also used **628 KiB RSS** during a separate **12.100-second** playback test that paused, sought to **1.700 seconds**, resumed, and finished. These measurements cover the audio workers in the stated tests.
 
 The owner manually approved speech clarity, playback, and the Voice Recorder controls on the candidate. The same audio implementation passed automated capture, playback, speaker startup, touchscreen, Wi-Fi, storage, and live USB charging checks on the production BOOT and RECOVERY installations. Both image readbacks matched the expected SHA-256. Dedicated wall adapters, powered-off charger insertion, extended standby, and dedicated battery bypass were outside the 0.5.2 validation. The WAV player supports the recorder’s 48 kHz mono 16-bit PCM format.
+
+## v0.5.3 · Native system and security update
+
+| Problem | Verified cause or constraint | Solution and result |
+| --- | --- | --- |
+| Restart with a charger connected ended in the charging view | An ordinary restart used a hard reset that skipped the Samsung restart reason. The bootloader then chose charging mode. | Passed the normal reason to the existing reset handler, which uses a warm reset. Restart with the charger returned to normal startup on hardware. |
+| Terminal input lagged and lost touches during heavy output | Output processing competed with touch and keyboard events. | Queued touch transitions, gave keyboard input priority, and limited redraws during output floods. |
+| The image outgrew the BOOT partition | Development builds with the new applications exceeded BOOT by 14,352 bytes. | Split the system into a compact boot image and a verified OS payload. BOOT now has about 32.8% free. |
+| The rear camera sometimes failed to reopen | A failed probe or incomplete shutdown left the sensor in a state that affected the next start. | Added explicit reset and wake timing, exact sensor identification, and cleanup after a failed probe. |
+| Applications could show capture state only by their own claim | An indicator set by the application says nothing about other capture. | Added read-only state reports to the camera and ALSA drivers and drew the indicators from those. |
+| Playback could stall | The speaker stream used blocking writes with a short buffer. | Used bounded nonblocking writes, a longer ring, and controlled underrun recovery. |
+| Network status was late and sometimes misleading | A shell loop polled every 3 seconds, and one marker stood for time synchronization after a single success. | Introduced an event-driven service and separate gateway, DNS, internet, and time results. A stopped Wi-Fi client recovered in 7.75 seconds on the tablet. |
+| SSH was reachable over Wi-Fi | The server listened on every interface. | Bound it to the USB interface and address. A check over Wi-Fi confirmed that the port was closed. |
+| Some interrupted recordings were deleted | The camera worker treated an early stop as a failure. | The worker now finalizes the file. A recording with the microphone process stopped after about 12 seconds was saved and decoded cleanly. |
+| A nearby device could send files without pairing while Bluetooth was on | The transfer service accepted files automatically. | Required an encrypted link, a paired and trusted device, and approval on the tablet for each file. Turned off the unused file services. |
+
+### Qualification
+
+- **Boot and storage.** The fallback payload and the USB rescue environment were started on the tablet during development. The final image and both payloads were verified from BOOT and RECOVERY.
+- **Media.** 270 decoder runs with valid, truncated, and damaged files ended without a crash. A recording of 5 minutes 25 seconds had equal audio and video length and a longest frame gap of 220 ms.
+- **Vault.** Unlocking took about one second on the tablet, mostly for key derivation. A test store, separate from user data, rejected a wrong password and a modified byte.
+- **Network.** 58 automated checks covered addressing, conflicts, recovery, and failures in emulation. The tablet checks covered the saved network, diagnostics, recovery, and a short suspend.
+- **Power.** Restart and power-off with and without the charger, the charging screen, and starting from it were confirmed on the tablet with USB power.
+
+### Remaining limits
+
+- The Bluetooth approval logic passed automated checks. The owner approved its behavior, but no device log confirms a transfer from a real phone, so that remains unverified.
+- During the three-minute visibility period, pairing does not ask the owner to compare codes. Each file still needs approval.
+- Manual IPv4, custom DNS on a live network, a second Wi-Fi network, wall chargers, removable storage, and long standby remain untested.
+- Verified boot, full-disk encryption, hardware-backed keys, and signed updates are not implemented.
