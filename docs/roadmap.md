@@ -12,22 +12,41 @@
 - Verify automatic audio readiness on both Stable boot paths, recording persistence across them, and microphone clarity and playback through owner listening tests.
 - Keep one battery and charger state interpretation across native views. Verify the factory charge termination and voltage-based recharge behavior with the tested USB connection.
 
+- Return to normal startup after a restart with the charger connected.
+- Add a sandboxed local Terminal, an encrypted Credential Vault, and a device lock with PIN or password.
+- Add System Monitor, front and rear Camera with capture indicators, and Library for photos, video, and audio.
+- Split the system into a compact boot image and a verified read-only OS payload with a pinned fallback and a USB rescue environment.
+- Add Network & Internet settings with diagnostics and automatic recovery, and restrict SSH to USB.
+- Require pairing and approval on the tablet for incoming Bluetooth files.
+
 ## Current stable release
 
-**v0.5.2 Stable · December 4, 2026.** The same production image was read back and boot-tested on BOOT and RECOVERY. The operator selects RECOVERY using the device keys. The supervisor restarts the UI, and the image configures a normal reboot on kernel panic. The [release history](../CHANGELOG.md) and [engineering notes](engineering-notes.md) summarize the release and its hardware evidence.
+**v0.5.3 Stable · December 24, 2026.** The Native System & Security Update is complete. The same production image was read back and boot-tested on BOOT and RECOVERY. The operator selects RECOVERY using the device keys. The supervisor restarts the UI, and the image configures a normal reboot on kernel panic. The [release history](../CHANGELOG.md) and [engineering notes](engineering-notes.md) summarize the release and its hardware evidence.
 
 ## Pending improvements
 
 | Area | Current boundary and next test |
 | --- | --- |
 | Extended hardware reliability | Qualify long battery standby, repeated suspend and resume, reconnect, and thermal behavior across representative use. |
-| Recorder reliability | Test sustained recording with nearly full storage and qualify recovery of partial drafts after sudden power loss. The current player supports the recorder's PCM WAV format. |
+| Recorder reliability | Test sustained recording with nearly full storage and qualify recovery of partial drafts after sudden power loss. |
 | Charger coverage | Exercise cold insertion, unplug and long-press boot on dedicated adapters. Current evidence covers the tested USB SDP input. Dedicated bypass and sustained battery-independent operation remain unverified. |
 | Development fallback and watchdog handling | Keep Stable in BOOT while testing Development in RECOVERY. Qualify the Development guard for UI failure and missing heartbeat, then test controlled kernel faults and hard-lockup recovery. |
-| Dedicated rescue image | RECOVERY can manually restore main BOOT with the existing Stable environment. A smaller, independently maintained rescue image and one-step reinstall are still proposals. |
+| Payload and rescue handling | The fallback payload and USB rescue work. Power loss during an installation and a one-step reinstall still need work. |
+| Bluetooth transfer | Verify a complete transfer with a real phone, including the refusal of an unpaired device. Add code comparison during pairing. |
+| Live network coverage | Test manual IPv4, custom DNS, and switching between two Wi-Fi networks on real networks. |
+| Terminal hardening | Add a system-call filter and a storage quota. |
+| Video decoding | Investigate hardware decoding. Playback uses software decoding today. |
 
-## Future development
+## Planned releases
 
-- Design an A/B root filesystem with verified slot health and automatic rollback. The BOOT and RECOVERY installations provide distinct boot paths for the same initramfs release.
-- Design signed OTA updates after failure recovery and rollback have been qualified.
-- Define device identity and enrollment, secure server communication, and remote status and commands for self-hosted infrastructure. Local USB SSH is available today.
+These releases are plans. None of their features is part of v0.5.3.
+
+| Release | Planned focus |
+| --- | --- |
+| v0.5.4 | Secure server connectivity |
+| v0.5.5 | Dedicated Ubuntu Server management |
+| v0.5.6 | Dedicated Proxmox management |
+| v0.5.7 | Unified infrastructure dashboard |
+| v0.5.8 | Signed OTA updates and rollback |
+
+Longer-term work includes automatic rollback based on system health, device identity and enrollment, and remote status and commands for self-hosted infrastructure. Local SSH over USB is available today.
